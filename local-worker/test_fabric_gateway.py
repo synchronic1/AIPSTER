@@ -6,6 +6,7 @@ keys, network or configuration changes.
 Run:  python -m unittest test_fabric_gateway
 """
 
+import errno
 import http.client
 import io
 import json
@@ -15,6 +16,7 @@ import sys
 import threading
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -168,9 +170,31 @@ class LoopbackAndOriginTests(GatewayBase):
         g = self.gateway(port=holder.getsockname()[1])
         with self.assertRaises(gw.GatewayStartError) as ctx:
             g.start()
-        self.assertEqual(ctx.exception.code, "port_in_use")
+        # POSIX reports an occupied port as EADDRINUSE. Windows can instead
+        # refuse the bind with WSAEACCES (10013), which the gateway honestly
+        # reports as bind_failed: it cannot tell "occupied" from "forbidden".
+        # The invariant on every platform is a typed refusal, never listening.
+        expected = {"port_in_use", "bind_failed"} if os.name == "nt" else {"port_in_use"}
+        self.assertIn(ctx.exception.code, expected)
         st = g.status()
         self.assertEqual((st["state"], st["listening"], st["base_url"]), ("failed", False, None))
+
+    def test_bind_errno_mapping_is_platform_independent(self):
+        # Deterministic on every OS: drive the mapping with the exact errnos.
+        cases = ((errno.EADDRINUSE, "port_in_use"),
+                 (getattr(errno, "WSAEACCES", 10013), "bind_failed"),
+                 (errno.EACCES, "bind_failed"),
+                 (errno.EADDRNOTAVAIL, "bind_failed"))
+        for err, code in cases:
+            def refuse(*_a, _err=err, **_k):
+                raise OSError(_err, "bind refused")
+            with mock.patch.object(gw, "ThreadingHTTPServer", refuse):
+                g = self.gateway(port=free_port())
+                with self.assertRaises(gw.GatewayStartError) as ctx:
+                    g.start()
+            self.assertEqual(ctx.exception.code, code, err)
+            st = g.status()
+            self.assertEqual((st["state"], st["listening"], st["last_error"]), ("failed", False, code), err)
 
 
 class LifecycleTests(GatewayBase):
