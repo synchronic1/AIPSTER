@@ -563,7 +563,9 @@ user-controlled Linux NVIDIA host running the matching reFLOP daemon. Use an
 existing TLS pairing to a trusted owner on a private network. The owner can
 inspect the synthetic tensors. AIPSTER uses the client's pairing facilities
 without opening credential files or printing pairing details. Keep the
-selected alias stable during the run.
+selected alias stable during the run. Prefer a virtual environment:
+`python -I` ignores user site-packages, so a client installed with
+`pip install --user` is not found and the run reports `CLIENT_MISSING`.
 
 From the repository root, using that Python environment:
 

@@ -6,7 +6,6 @@ import subprocess
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from importlib.util import find_spec
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -21,6 +20,19 @@ SERVER_LIST = (
 )
 
 
+def _torch_loads():
+    # A present but broken install (for example a missing CUDA library) should skip,
+    # not error, so guard on the import itself rather than on find_spec.
+    try:
+        import torch  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+TORCH_LOADS = _torch_loads()
+
+
 class TrainingEntryTests(unittest.TestCase):
     def setUp(self):
         self.device = SimpleNamespace(type="reflop")
@@ -31,18 +43,24 @@ class TrainingEntryTests(unittest.TestCase):
             OutOfMemoryError=type("OutOfMemoryError", (RuntimeError,), {}),
         )
         self.torch = object()
-        self.list_servers = self.enterContext(
+        self.list_servers = self.enter(
             patch.object(subprocess, "run", return_value=SimpleNamespace(stdout=SERVER_LIST))
         )
-        self.enterContext(patch.object(sys, "platform", "linux"))
-        self.enterContext(patch.dict(training.os.environ, {"REFLOP_LOCAL": ""}))
-        self.version = self.enterContext(patch.object(training.metadata, "version", return_value="0.6.1"))
-        self.load = self.enterContext(
+        self.enter(patch.object(sys, "platform", "linux"))
+        self.enter(patch.dict(training.os.environ, {"REFLOP_LOCAL": ""}))
+        self.version = self.enter(patch.object(training.metadata, "version", return_value="0.6.1"))
+        self.load = self.enter(
             patch.object(training, "load_training_client", return_value=(self.client, self.torch))
         )
-        self.train = self.enterContext(
+        self.train = self.enter(
             patch.object(training, "train_synthetic_lora", return_value={"steps": 16, "final_loss": 0.01})
         )
+
+    def enter(self, manager):
+        # TestCase.enterContext needs Python 3.11+; this keeps the suite on 3.10.
+        value = manager.__enter__()
+        self.addCleanup(manager.__exit__, None, None, None)
+        return value
 
     def invoke(self, args=JOB_ARGS):
         out, err = io.StringIO(), io.StringIO()
@@ -187,7 +205,7 @@ class TrainingIntegrationTests(unittest.TestCase):
                 self.assertEqual((completed.returncode, completed.stdout), (code, ""))
                 self.assertIn(match, completed.stderr)
 
-    @unittest.skipUnless(find_spec("torch"), "Optional local PyTorch is unavailable")
+    @unittest.skipUnless(TORCH_LOADS, "Optional local PyTorch is unavailable or cannot load")
     def test_script_trains_synthetic_lora_with_a_local_device_double(self):
         import torch
 
