@@ -547,3 +547,44 @@ On an upstream update, rebase or retire each patch and re-verify.
 
 See [licensing findings](LICENSING.md), [execution gaps](EXECUTION-GAPS.md), and
 [verification evidence](VERIFICATION.md).
+
+## Optional reFLOP synthetic training
+
+AIPSTER's LoRA catalog records adapter compatibility for inference. The
+standalone local worker offers a separate, operator-run training proof that
+fits a tiny rank-two adapter to a fixed synthetic target and prints the
+initial and final loss. Each invocation requires an explicit backend and a
+named pairing. The proof has no dataset, model, script, or command inputs.
+
+Use a macOS or Linux Python 3.10+ environment with PyTorch 2.6+ and the
+[reFLOP 0.6.1 client](https://github.com/reflopai/reflop/releases/tag/v0.6.1)
+already available. The client sends tensor data and operations over TLS to a
+user-controlled Linux NVIDIA host running the matching reFLOP daemon. Use an
+existing TLS pairing to a trusted owner on a private network. The owner can
+inspect the synthetic tensors. AIPSTER uses the client's pairing facilities
+without opening credential files or printing pairing details. Keep the
+selected alias stable during the run.
+
+From the repository root, using that Python environment:
+
+```sh
+python -I local-worker/reflop_training.py --backend reflop --server trusted-gpu --preflight
+python -I local-worker/reflop_training.py --backend reflop --server trusted-gpu
+```
+
+Preflight checks the local client release, checks the alias with
+`reflop servers`, and opens and closes a TLS CUDA session without submitting
+training tensors. A training invocation repeats preflight and uses that same
+session. Local operator fallback is disabled. A successful run reports
+`status: completed` and a lower final loss. Errors go to stderr with a stable
+code such as `CLIENT_MISSING`, `TLS_PAIRING_REQUIRED`, or `GPU_UNAVAILABLE`.
+
+Ctrl+C or SIGTERM cancels the local run with exit code 130 and attempts to
+close the session. If closure cannot be confirmed, the owner may need to wait
+for the daemon's session expiry or clean up the session. See the pinned
+[guest guide](https://github.com/reflopai/reflop/blob/v0.6.1/docs/GUEST_GUIDE.md#sessions).
+
+Run the local doubles with `python -B -m unittest test_reflop_training -v`
+from `local-worker`. When PyTorch is already present, the same suite also
+fits the synthetic adapter on CPU through a test double. Real remote CUDA
+requires a separately authorized and already paired isolated NVIDIA host.
